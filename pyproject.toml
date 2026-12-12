@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "syllabus-exceptions"
+version = "0.1.0"
+description = "Preview holiday conflicts and export individual changes to a recurring class calendar"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+  "icalendar>=7.3.3,<8",
+  "python-dateutil>=2.9.0.post0,<3",
+  "tzdata>=2025.3",
+]
+
+[project.scripts]
+syllabus-exceptions = "syllabus_exceptions.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "ruff>=0.14,<1", "recurring-ical-events>=3.10.3,<4"]
+
+[tool.setuptools]
+packages = ["syllabus_exceptions"]
+
+[tool.ruff]
+line-length = 96
+target-version = "py310"
