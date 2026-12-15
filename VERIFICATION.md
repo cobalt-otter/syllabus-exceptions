@@ -72,3 +72,50 @@ The [CI matrix](.github/workflows/test.yml) targets Linux, macOS and Windows wit
 Python 3.10 and 3.14. See the Actions run for each commit for hosted results.
 This local record covers macOS only. No live accounts or calendar client imports
 were tested. The synthetic HTML preview was visually checked in Edge on macOS.
+
+## Local follow-up on 2026-12-12
+
+Compared with [the previously published commit](https://github.com/cobalt-otter/syllabus-exceptions/commit/463425f73d4a3dd5dc570a03622e3cbb2ff7a96b).
+The hosted CI record for that revision applies only to that revision.
+
+* A VEVENT with two UID fields could leave an existing override in the wrong
+  group and allow a second cancellation. The calendar now fails validation
+  before export. STATUS comparisons accept mixed case. A yearly VTIMEZONE rule
+  may spell out its default INTERVAL=1. Other intervals still fail validation.
+* Preview skips ICS serialization. Cancellation-only runs skip the conflict
+  index. A conservative date window limits which busy slots the index retains.
+  Event validation, scan limits and exact UTC overlap checks still apply.
+* The new tests reproduced four calendar failures and three unnecessary work
+  paths before the fixes. The nonannual timezone rejection already passed.
+
+### Preview measurements
+
+Run `python tests/measure.py --runs 3 /path/to/old /path/to/new` from the new
+checkout with both revisions available locally and dependencies installed.
+The script runs the CLI with one warmup per revision, alternates execution
+order and compares the entire changes.json digest. Data is synthetic. The
+machine was under concurrent load, so elapsed times include scheduling delays.
+Numbers are medians on macOS arm64 with Python 3.15.2, not performance guarantees.
+
+| Case | Elapsed ms, old → new | CPU ms, old → new | Peak RSS MiB, old → new |
+| --- | --- | --- | --- |
+| Term | 2737.66 → 2329.56 | 324.95 → 279.14 | 31.11 → 30.53 |
+| Cancellation batch | 6220.95 → 3491.83 | 1497.55 → 1050.65 | 49.73 → 42.06 |
+| Archive | 3854.82 → 2060.27 | 2196.35 → 1745.62 | 80.42 → 42.64 |
+
+The first two cases use 100 weekly series with 20 starts each. The term case
+has three date rows and the cancellation batch has 100. The archive case adds
+1,800 past series with 52 starts each for 95,600 total occurrences.
+
+Local macOS arm64 results on CPython 3.10.22 and 3.15.2 were **73 passed on each**.
+Ruff lint and formatting passed. The installed dependencies were reused offline.
+Both example runs through `python -m syllabus_exceptions` matched the old JSON.
+The normal export had three exceptions identical apart from DTSTAMP. The
+collision run returned 1 and wrote no ICS. Windows, Linux, hosted CI and live
+calendar imports have not been tested for this follow-up.
+
+Known limits remain. A detached event without a UID cannot be matched reliably.
+Malformed embedded zones with missing or repeated fields may escape detection.
+An old-version check of an unusual ordinal weekday exceeded a six-second test
+timeout under load. Its cause was not established. Inspect such inputs before
+using the results. An interrupted write may leave a partial output directory.

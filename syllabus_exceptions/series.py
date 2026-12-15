@@ -60,6 +60,10 @@ def check_zone(value, embedded):
     return value
 
 
+def status(event):
+    return str(event.get("STATUS", "CONFIRMED")).upper()
+
+
 def validate(event):
     if event.errors or any(
         isinstance(event.get(key), list)
@@ -80,7 +84,7 @@ def validate(event):
         raise Review("Scheduling or invitation data present.")
     if any(k in event for k in ("RDATE", "EXRULE")):
         raise Review("Additional recurrence dates or exclusion rules.")
-    if event.get("STATUS", "CONFIRMED") not in ("CONFIRMED", "TENTATIVE", "CANCELLED"):
+    if status(event) not in ("CONFIRMED", "TENTATIVE", "CANCELLED"):
         raise Review("Unknown event status.")
     if not 0 <= int(event.get("SEQUENCE", 0)) < 2147483647:
         raise Review("Invalid sequence number.")
@@ -150,7 +154,7 @@ def expand(events, campus, through: date, embedded, budget):
     master = masters[0]
     for event in events:
         validate(event)
-    if master.get("STATUS") == "CANCELLED":
+    if status(master) == "CANCELLED":
         raise Review("Master already cancelled.")
     first, duration = period(master, embedded)
     if "RRULE" not in master:
@@ -176,7 +180,7 @@ def expand(events, campus, through: date, embedded, budget):
         if key in overrides or key in excluded:
             raise Review("Duplicate or excluded override.")
         overrides[key] = event
-        cancelled = event.get("STATUS") == "CANCELLED"
+        cancelled = status(event) == "CANCELLED"
         if cancelled:
             actual = timestamp(event["DTSTART"], embedded) if "DTSTART" in event else original
             length = duration

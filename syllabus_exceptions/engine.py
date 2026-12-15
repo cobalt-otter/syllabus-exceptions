@@ -12,7 +12,7 @@ from icalendar import Calendar, Event, Timezone
 from icalendar.parser import Contentlines
 
 from .models import Change, InputError, Plan, Rule
-from .series import UTC, Review, check_zone, definite, expand
+from .series import MAX_DURATION, UTC, Review, check_zone, definite, expand, status
 
 DATE_OR_TIME = re.compile(r"[0-9]{8}(?:T[0-9]{6}Z?)?", re.IGNORECASE)
 
@@ -38,6 +38,7 @@ def check_temporal_line(line, key, params, value):
 def preflight(data):
     # A malformed RRULE part can disappear during parsing. Also constrain
     # VTIMEZONE before the calendar parser builds custom timezone objects.
+    zone_fields = {"FREQ", "INTERVAL", "BYMONTH", "BYDAY", "BYMONTHDAY", "UNTIL"}
     stack = []
     for line in Contentlines.from_ical(data):
         if not line:
@@ -66,7 +67,8 @@ def preflight(data):
                 raise InputError("Malformed UNTIL value.")
             if "VTIMEZONE" in stack and (
                 parts.get("FREQ") != "YEARLY"
-                or not set(parts) <= {"FREQ", "BYMONTH", "BYDAY", "BYMONTHDAY", "UNTIL"}
+                or parts.get("INTERVAL", "1") != "1"
+                or not set(parts) <= zone_fields
                 or len(value) > 256
             ):
                 raise InputError("Unsupported recurrence in timezone definition.")
@@ -87,6 +89,9 @@ def read_calendar(data):
         direct = {id(e) for e in calendar.subcomponents}
         if any(id(e) not in direct for e in events):
             raise InputError("Unexpected nested event.")
+        # A list of UIDs would give an override a different grouping key from its master.
+        if any(isinstance(e.get("UID"), list) for e in events):
+            raise InputError("Duplicate UID in one VEVENT. Keep one UID per event.")
         return calendar, events
     except InputError:
         raise
@@ -187,7 +192,7 @@ def render(changes, originals):
             event.add("summary", change.title)
         if change.action == "cancel":
             event.add("status", "CANCELLED")
-        elif slot.event.get("STATUS") == "TENTATIVE":
+        elif status(slot.event) == "TENTATIVE":
             event.add("status", "TENTATIVE")
         for field, value in (
             ("recurrence-id", slot.original),
@@ -215,7 +220,20 @@ def render(changes, originals):
     return calendar.to_ical()
 
 
-def plan(data: bytes, rules: list[Rule], zone: ZoneInfo) -> Plan:
+def busy_dates(rules: list[Rule]) -> set[date]:
+    # Overlapping starts differ by less than the longest supported duration.
+    # Allow two extra calendar days for the largest possible difference in
+    # UTC offsets. The final overlap check is exact and uses UTC instants.
+    margin = MAX_DURATION.days + 2
+    return {
+        rule.makeup + timedelta(days=offset)
+        for rule in rules
+        if rule.makeup
+        for offset in range(-margin, margin + 1)
+    }
+
+
+def plan(data: bytes, rules: list[Rule], zone: ZoneInfo, *, include_ics: bool = True) -> Plan:
     calendar, events = read_calendar(data)
     by_date = {rule.source: rule for rule in rules}
     if not rules or len(by_date) != len(rules) or any(r.makeup in by_date for r in rules):
@@ -223,7 +241,8 @@ def plan(data: bytes, rules: list[Rule], zone: ZoneInfo) -> Plan:
     if any(not 1900 <= d.year <= 2100 for r in rules for d in (r.source, r.makeup) if d):
         raise InputError("Dates must be in 1900–2100.")
     last = max(max(r.source, r.makeup or r.source) for r in rules)
-    through = last + timedelta(days=8)
+    through = last + MAX_DURATION + timedelta(days=1)
+    watch = busy_dates(rules)
     embedded = embedded_zones(calendar)
     groups = defaultdict(list)
     for event in events:
@@ -257,20 +276,26 @@ def plan(data: bytes, rules: list[Rule], zone: ZoneInfo) -> Plan:
             )
             continue
         for slot in slots:
-            if not slot.cancelled:
+            actual = slot.start.date()
+            if not slot.cancelled and actual in watch:
                 busy.append(slot)
-            if "RRULE" not in slot.event and not slot.override:
+            if slot.override:
+                dates = {actual, slot.original.astimezone(zone).date()}
+                affected = sorted(dates.intersection(by_date))
+            elif actual in by_date and "RRULE" in slot.event:
+                affected = [actual]
+            else:
                 continue
-            dates = {slot.start.date(), slot.original.astimezone(zone).date()}
-            for day in sorted(dates.intersection(by_date)):
+            for day in affected:
                 if len(changes) >= 5_000:
                     raise InputError(
                         "Too many changes. Split the date table into smaller batches."
                     )
                 matched.add(day)
-                originals[len(changes)] = slot
+                if include_ics:
+                    originals[len(changes)] = slot
                 changes.append(propose(slot, by_date[day], embedded))
-    blocked = conflicts(changes, busy)
+    blocked = conflicts(changes, busy) if any(c.action == "move" for c in changes) else {}
     for i, change in enumerate(changes):
         if change.action == "move" and (i in blocked or unknown):
             changes[i] = replace(
@@ -295,4 +320,4 @@ def plan(data: bytes, rules: list[Rule], zone: ZoneInfo) -> Plan:
                     rule,
                 )
             )
-    return Plan(changes, render(changes, originals))
+    return Plan(changes, render(changes, originals) if include_ics else None)

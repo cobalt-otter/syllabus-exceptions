@@ -105,7 +105,9 @@ def main(argv: list[str] | None = None) -> int:
                 "Unknown campus time zone. Use an IANA name, e.g. Asia/Shanghai."
             ) from None
         rules = read_rules(read_local(args.rules, 256 * 1024))
-        result = plan(read_local(args.calendar, 4 * 1024 * 1024), rules, zone)
+        result = plan(
+            read_local(args.calendar, 4 * 1024 * 1024), rules, zone, include_ics=args.emit
+        )
         counts = Counter(change.action for change in result.changes)
         emit = bool(args.emit and result.exceptions)
         report = render(result.changes, args.zone, emit)
