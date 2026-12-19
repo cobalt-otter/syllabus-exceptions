@@ -62,6 +62,36 @@ def test_preview_has_no_calendar_and_no_external_resources(tmp_path):
     assert all(token not in html for token in ("<script", " src=", " href=", "url("))
 
 
+@pytest.mark.parametrize("fold", [b"\r\n ", b"\r\n\t"])
+def test_fold_inside_utf8_character_preserves_course_name(tmp_path, fold):
+    source = tmp_path / "folded.ics"
+    char = "彩".encode()
+    data = ICS.read_bytes().replace(char, char[:1] + fold + char[1:])
+    source.write_bytes(data)
+    out = tmp_path / "result"
+    result = run(out, source)
+    assert result.returncode == 0, result.stderr
+    assert source.read_bytes() == data
+    assert any(c["title"] == "Color studio · 色彩课" for c in read(out)["changes"])
+    events = Calendar.from_ical((out / "exceptions.ics").read_bytes()).walk("VEVENT")
+    assert sum(e["SUMMARY"] == "Color studio · 色彩课" for e in events) == 2
+
+
+@pytest.mark.parametrize("dates,code", [(RULES, 0), (CLASH, 1)])
+def test_ascii_stdout_keeps_exit_status_and_actual_output_path(
+    tmp_path, monkeypatch, dates, code
+):
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    out = tmp_path / "课表"
+    result = run(out, csv=dates)
+    assert result.returncode == code
+    assert result.stderr == ""
+    assert r"\u8bfe\u8868" in result.stdout and "index.html" in result.stdout
+    assert (out / "index.html").is_file()
+    assert (out / "exceptions.ics").is_file() == (code == 0)
+    assert read(out)["exported"] == (code == 0)
+
+
 def test_emitted_ics_round_trips_as_detached_events(tmp_path):
     out = tmp_path / "output"
     assert run(out).returncode == 0

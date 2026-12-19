@@ -78,7 +78,8 @@ def preflight(data):
 
 def read_calendar(data):
     try:
-        raw = data.decode("utf-8-sig")
+        # Some exporters fold at a byte limit, even inside a UTF-8 character.
+        raw = re.sub(rb"\r?\n[ \t]", b"", data).decode("utf-8-sig")
         preflight(raw)
         calendar = Calendar.from_ical(raw)
         if calendar.name != "VCALENDAR" or calendar.errors or calendar.get("VERSION") != "2.0":
@@ -95,6 +96,8 @@ def read_calendar(data):
         return calendar, events
     except InputError:
         raise
+    except UnicodeDecodeError as exc:
+        raise InputError("Use UTF-8 for the ICS file.") from exc
     except Exception as exc:
         raise InputError("Unable to parse iCalendar data.") from exc
 

@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import re
+import sys
 from collections import Counter
 from dataclasses import asdict
 from datetime import date
@@ -25,7 +26,7 @@ def read_local(path: Path, limit: int) -> bytes:
         raise InputError(f"Input exceeds {limit} bytes: {path}")
     if b"\x00" in data:
         raise InputError("Use UTF-8 text without NUL characters.")
-    return data.decode("utf-8-sig").encode("utf-8")
+    return data
 
 
 def parse_date(value: str, line: int) -> date:
@@ -40,7 +41,7 @@ def parse_date(value: str, line: int) -> date:
 
 
 def read_rules(data: bytes) -> list[Rule]:
-    rows = csv.reader(io.StringIO(data.decode("utf-8"), newline=""), strict=True)
+    rows = csv.reader(io.StringIO(data.decode("utf-8-sig"), newline=""), strict=True)
     if next(rows, None) != ["source", "makeup", "reason"]:
         raise InputError("CSV header must be source,makeup,reason")
     rules = []
@@ -81,6 +82,9 @@ def write_bundle(out: Path, files: dict[str, bytes]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A path outside the console's encoding must not turn a saved plan into a failure.
+    if argv is None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="syllabus-exceptions",
         description="Preview class cancellations and makeup days offline. Inputs stay unchanged.",
