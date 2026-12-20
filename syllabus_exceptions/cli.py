@@ -4,9 +4,11 @@ import argparse
 import csv
 import io
 import json
+import os
 import re
 import sys
 from collections import Counter
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -76,9 +78,22 @@ def write_bundle(out: Path, files: dict[str, bytes]) -> None:
         out.mkdir(mode=0o700)
     except FileExistsError:
         raise InputError("Output already exists. Choose a new directory with --out.") from None
-    for name, content in files.items():
-        with (out / name).open("xb") as stream:
-            stream.write(content)
+    created = []
+    try:
+        for name, content in files.items():
+            path = out / name
+            with path.open("xb") as stream:
+                created.append((path, os.fstat(stream.fileno())))
+                stream.write(content)
+    except OSError:
+        # Skip replacements and preserve the original error if cleanup fails.
+        for path, identity in reversed(created):
+            with suppress(OSError):
+                if os.path.samestat(identity, path.lstat()):
+                    path.unlink()
+        with suppress(OSError):
+            out.rmdir()
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:

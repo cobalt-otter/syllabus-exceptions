@@ -4,10 +4,13 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 from icalendar import Calendar
+
+from syllabus_exceptions.cli import write_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 ICS = ROOT / "examples/term.ics"
@@ -195,6 +198,54 @@ def test_output_must_be_new_and_cannot_replace_either_input(tmp_path):
         assert run(dest, path, rules).returncode == 2
     assert old.read_bytes() == b"untouched"
     assert path.read_bytes() == ICS.read_bytes() and rules.read_bytes() == RULES.read_bytes()
+
+
+@pytest.mark.parametrize("failed", ["index.html", "changes.json", "exceptions.ics"])
+def test_failed_output_can_be_retried_without_stale_reports(tmp_path, monkeypatch, failed):
+    out = tmp_path / "report"
+    files = {"index.html": b"report", "changes.json": b"{}", "exceptions.ics": b"events"}
+    original = Path.open
+
+    @contextmanager
+    def fail_at_flush(path, mode):
+        with original(path, mode) as stream:
+            yield stream
+            if path.name == failed:
+                raise OSError("cannot flush output")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", fail_at_flush)
+        with pytest.raises(OSError, match="cannot flush output"):
+            write_bundle(out, files)
+    assert not out.exists()
+    write_bundle(out, files)
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == files
+
+
+@pytest.mark.parametrize("replace_report", [False, True])
+def test_rollback_preserves_another_writers_files(tmp_path, monkeypatch, replace_report):
+    out = tmp_path / "report"
+    other = out / "changes.json"
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"updated")
+    original = Path.open
+
+    def concurrent_open(path, mode):
+        if path == other:
+            if replace_report:
+                replacement.replace(out / "index.html")
+            with original(path, "xb") as stream:
+                stream.write(b"keep")
+        return original(path, mode)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", concurrent_open)
+        with pytest.raises(FileExistsError):
+            write_bundle(out, {"index.html": b"report", "changes.json": b"{}"})
+    expected = {"changes.json": b"keep"}
+    if replace_report:
+        expected["index.html"] = b"updated"
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == expected
 
 
 @pytest.mark.parametrize("zone", ["Unknown/City", "../UTC", "/etc/localtime"])
