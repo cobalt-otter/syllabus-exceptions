@@ -159,4 +159,6 @@ record of each decision. See [PRIOR-ART.md](PRIOR-ART.md) for the comparison.
 
 For development, install `python -m pip install ".[test]"` in a virtual environment.
 Run `python -m pytest -q` and `ruff check .`. See [VERIFICATION.md](VERIFICATION.md)
-for the tested scope and replay procedure. Released under the [MIT License](LICENSE).
+for the tested scope and replay procedure. Released under the [MITNC-1.0](LICENSE).
+
+本分支中本项目有权授权的原创材料使用 [MITNC-1.0](LICENSE)。已发布的旧版、第三方组件和单独标注许可的快照，均保留各自的原许可。
