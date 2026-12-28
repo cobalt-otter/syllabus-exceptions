@@ -48,6 +48,9 @@ py -m venv .venv
 已改过的课、无法确定的时间、邀请和不支持的重复规则需要人工确认。
 本工具不发送会议通知，不修改账号，不读取其他日历。报告含课程名、UID 和原因，请勿公开私人报告。
 
+
+新增 `--markdown` 开关：在新建的 `--out` 目录中同时写入经过转义的 `summary.md`（不改变原有退出码、stdout 和 `exceptions.ics` 导出条件）。文件读取拒绝符号链接并校验普通文件描述符。
+
 ## English quick start
 
 Use Python 3.10+ from the repository root. A first installation downloads

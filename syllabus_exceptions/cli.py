@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import stat
 import sys
 from collections import Counter
 from contextlib import suppress
@@ -16,14 +17,27 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .engine import plan
 from .models import InputError, Rule
-from .report import render
+from .report import render, render_summary
 
 
 def read_local(path: Path, limit: int) -> bytes:
-    if not path.is_file():
-        raise InputError(f"Expected a regular file: {path}")
-    with path.open("rb") as stream:
-        data = stream.read(limit + 1)
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except (OSError, ValueError):
+        raise InputError(f"Expected a regular file: {path}") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise InputError(f"Expected a regular file: {path}")
+        if info.st_size > limit:
+            raise InputError(f"Input exceeds {limit} bytes: {path}")
+        with os.fdopen(fd, "rb") as stream:
+            fd = -1
+            data = stream.read(limit + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
     if len(data) > limit:
         raise InputError(f"Input exceeds {limit} bytes: {path}")
     if b"\x00" in data:
@@ -115,6 +129,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--emit", action="store_true", help="Also write safe changes to exceptions.ics"
     )
+    parser.add_argument(
+        "--markdown", action="store_true",
+        help="Also write an escaped summary.md inside the new --out directory",
+    )
     args = parser.parse_args(argv)
     try:
         try:
@@ -146,6 +164,8 @@ def main(argv: list[str] | None = None) -> int:
         }
         if emit:
             files["exceptions.ics"] = result.exceptions
+        if args.markdown:
+            files["summary.md"] = render_summary(result.changes).encode("utf-8")
         write_bundle(args.out, files)
     except UnicodeError:
         parser.error("Use UTF-8 for both the ICS and the CSV file.")

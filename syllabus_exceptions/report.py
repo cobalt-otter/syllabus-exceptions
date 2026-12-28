@@ -56,6 +56,44 @@ def row(item: Change) -> str:
     <div class="note">{note or "—"}</div></article>"""
 
 
+def render_summary(changes: list[Change]) -> str:
+    """Render an escaped Markdown table for the same transaction bundle."""
+
+    def cell(value: object) -> str:
+        text = escape(str(value), quote=True)
+        return " ".join(text.split()).replace("|", "&#124;")
+
+    lines = [
+        "# 课表例外摘要 / Class changes summary",
+        "",
+        "| Source | Makeup / action | Class | Note & reason |",
+        "| --- | --- | --- | --- |",
+    ]
+    ordered = sorted(
+        changes, key=lambda c: (str(c.rule.source) if c.rule else "", str(c.start), c.title)
+    )
+    for item in ordered:
+        rule = item.rule
+        source = rule.source.isoformat() if rule and rule.source else ""
+        makeup = (
+            rule.makeup.isoformat()
+            if rule and rule.makeup
+            else ("cancel / 停课" if item.action == "cancel" else item.action)
+        )
+        note = f"{rule.reason} {item.note}".strip() if rule else item.note
+        title = item.title or "(untitled)"
+        lines.append(
+            f"| {cell(source)} | {cell(makeup)} | {cell(title)} | {cell(note)} |"
+        )
+    if not ordered:
+        lines.append("| — | — | No changes | — |")
+    lines.extend([
+        "",
+        "Review 项仍需人工核对；本摘要不会放宽 exceptions.ics 的导出条件。",
+    ])
+    return "\n".join(lines) + "\n"
+
+
 def render(changes: list[Change], zone: str, emitted: bool) -> str:
     counts = Counter(c.action for c in changes)
     cards = "".join(
