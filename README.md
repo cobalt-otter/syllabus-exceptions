@@ -165,3 +165,14 @@ Run `python -m pytest -q` and `ruff check .`. See [VERIFICATION.md](VERIFICATION
 for the tested scope and replay procedure. Released under the [MITNC-1.0](LICENSE).
 
 本分支中本项目有权授权的原创材料使用 [MITNC-1.0](LICENSE)。已发布的旧版、第三方组件和单独标注许可的快照，均保留各自的原许可。
+
+
+新增 `--csv` 开关：在新建的 `--out` 目录中同时写入带 UTF-8 BOM 的 `changes.csv`（固定 9 列，清理不可见控制字符并防止表格公式注入），不改变 stdout、退出码或 `exceptions.ics` 导出条件。`changes.json` 的每个变更条目新增 `reason_code` 字段：非 `review` 动作为空字符串，`review` 为稳定机器可读原因码；原有字段全部保留。写入阶段发生非 `OSError` 异常时同样回滚新建目录。
+
+Adding `--csv` also writes `changes.csv` (UTF-8 with BOM, a fixed nine-column header,
+control characters stripped, and leading `=`, `+`, `-`, or `@` values neutralized
+with `'`) inside the same newly created folder. It does not change stdout, exit
+status, or the `exceptions.ics` export rules. Every entry in `changes.json` now also
+carries `reason_code`: `""` for `move`, `cancel`, and `skip`, and a stable machine
+code for `review`; all previous keys are unchanged. Write failures other than
+`OSError` also clean up the partial output directory before re-raising.

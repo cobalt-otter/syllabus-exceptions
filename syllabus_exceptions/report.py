@@ -1,10 +1,60 @@
 """Self-contained print-friendly HTML. No scripts, URLs or external fonts."""
 
+import csv
+import io
+import unicodedata
 from collections import Counter
 from datetime import datetime
 from html import escape
 
 from .models import Change
+
+CSV_HEADER = [
+    "uid",
+    "source_date",
+    "action",
+    "start",
+    "end",
+    "new_start",
+    "new_end",
+    "reason",
+    "note",
+]
+
+
+def _csv_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    text = "".join(
+        char for char in text if unicodedata.category(char) not in {"Cc", "Cf"}
+    )
+    if text.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def render_changes_csv(changes: list[Change]) -> bytes:
+    """Render a UTF-8 BOM CSV with neutralized spreadsheet formulas."""
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(CSV_HEADER)
+    for item in changes:
+        rule = item.rule
+        source = rule.source.isoformat() if rule and rule.source else ""
+        makeup = rule.makeup.isoformat() if rule and rule.makeup else ""
+        start = item.start.isoformat() if item.start is not None else source
+        new_start = item.new_start.isoformat() if item.new_start is not None else makeup
+        writer.writerow([
+            _csv_cell(item.uid),
+            _csv_cell(source),
+            _csv_cell(item.action),
+            _csv_cell(start),
+            _csv_cell(item.end.isoformat() if item.end is not None else ""),
+            _csv_cell(new_start),
+            _csv_cell(item.new_end.isoformat() if item.new_end is not None else ""),
+            _csv_cell(rule.reason if rule else ""),
+            _csv_cell(item.note),
+        ])
+    return buffer.getvalue().encode("utf-8-sig")
 
 LABELS = {
     "move": "Move · 补课",

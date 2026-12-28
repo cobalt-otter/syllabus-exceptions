@@ -26,6 +26,7 @@ class Change:
     new_end: datetime | None
     note: str
     rule: Rule | None
+    reason_code: str = ""
 
 
 @dataclass(frozen=True)

@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .engine import plan
 from .models import InputError, Rule
-from .report import render, render_summary
+from .report import render, render_changes_csv, render_summary
 
 
 def read_local(path: Path, limit: int) -> bytes:
@@ -105,7 +105,7 @@ def write_bundle(out: Path, files: dict[str, bytes]) -> None:
             with path.open("xb") as stream:
                 created.append((path, os.fstat(stream.fileno())))
                 stream.write(content)
-    except OSError:
+    except BaseException:
         # Skip replacements and preserve the original error if cleanup fails.
         for path, identity in reversed(created):
             with suppress(OSError):
@@ -138,6 +138,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--markdown", action="store_true",
         help="Also write an escaped summary.md inside the new --out directory",
+    )
+    parser.add_argument(
+        "--csv",
+        action="store_true",
+        help="Also write changes.csv inside the new --out directory",
     )
     args = parser.parse_args(argv)
     try:
@@ -172,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
             files["exceptions.ics"] = result.exceptions
         if args.markdown:
             files["summary.md"] = render_summary(result.changes).encode("utf-8")
+        if args.csv:
+            files["changes.csv"] = render_changes_csv(result.changes)
         write_bundle(args.out, files)
     except UnicodeError:
         parser.error("Use UTF-8 for both the ICS and the CSV file.")
