@@ -23,12 +23,18 @@ from .report import render, render_summary
 def read_local(path: Path, limit: int) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
+        before = path.lstat()
+    except OSError:
+        raise InputError(f"Expected a regular file: {path}") from None
+    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
+        raise InputError(f"Expected a regular file: {path}")
+    try:
         fd = os.open(path, flags)
     except (OSError, ValueError):
         raise InputError(f"Expected a regular file: {path}") from None
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        if (not stat.S_ISREG(info.st_mode) or not os.path.samestat(before, info)):
             raise InputError(f"Expected a regular file: {path}")
         if info.st_size > limit:
             raise InputError(f"Input exceeds {limit} bytes: {path}")
