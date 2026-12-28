@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import stat
 import sys
 from collections import Counter
 from contextlib import suppress
@@ -16,14 +17,33 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .engine import plan
 from .models import InputError, Rule
-from .report import render
+from .report import render, render_changes_csv, render_summary
 
 
 def read_local(path: Path, limit: int) -> bytes:
-    if not path.is_file():
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        before = path.lstat()
+    except OSError:
+        raise InputError(f"Expected a regular file: {path}") from None
+    if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
         raise InputError(f"Expected a regular file: {path}")
-    with path.open("rb") as stream:
-        data = stream.read(limit + 1)
+    try:
+        fd = os.open(path, flags)
+    except (OSError, ValueError):
+        raise InputError(f"Expected a regular file: {path}") from None
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or not os.path.samestat(before, info)):
+            raise InputError(f"Expected a regular file: {path}")
+        if info.st_size > limit:
+            raise InputError(f"Input exceeds {limit} bytes: {path}")
+        with os.fdopen(fd, "rb") as stream:
+            fd = -1
+            data = stream.read(limit + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
     if len(data) > limit:
         raise InputError(f"Input exceeds {limit} bytes: {path}")
     if b"\x00" in data:
@@ -85,7 +105,7 @@ def write_bundle(out: Path, files: dict[str, bytes]) -> None:
             with path.open("xb") as stream:
                 created.append((path, os.fstat(stream.fileno())))
                 stream.write(content)
-    except OSError:
+    except BaseException:
         # Skip replacements and preserve the original error if cleanup fails.
         for path, identity in reversed(created):
             with suppress(OSError):
@@ -114,6 +134,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--emit", action="store_true", help="Also write safe changes to exceptions.ics"
+    )
+    parser.add_argument(
+        "--markdown", action="store_true",
+        help="Also write an escaped summary.md inside the new --out directory",
+    )
+    parser.add_argument(
+        "--csv",
+        action="store_true",
+        help="Also write changes.csv inside the new --out directory",
     )
     args = parser.parse_args(argv)
     try:
@@ -146,6 +175,10 @@ def main(argv: list[str] | None = None) -> int:
         }
         if emit:
             files["exceptions.ics"] = result.exceptions
+        if args.markdown:
+            files["summary.md"] = render_summary(result.changes).encode("utf-8")
+        if args.csv:
+            files["changes.csv"] = render_changes_csv(result.changes)
         write_bundle(args.out, files)
     except UnicodeError:
         parser.error("Use UTF-8 for both the ICS and the CSV file.")

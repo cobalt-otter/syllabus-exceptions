@@ -125,8 +125,11 @@ def propose(slot, rule, embedded):
     if slot.override:
         original = slot.original.astimezone(slot.start.tzinfo)
         state = "cancellation" if slot.cancelled else "exception"
+        code = "existing_cancellation" if slot.cancelled else "existing_override"
         return replace(
-            base, note=f"Existing {state} for {original:%Y-%m-%d %H:%M:%S}. Check manually."
+            base,
+            note=f"Existing {state} for {original:%Y-%m-%d %H:%M:%S}. Check manually.",
+            reason_code=code,
         )
     if rule.makeup is None:
         return replace(base, action="cancel")
@@ -138,7 +141,7 @@ def propose(slot, rule, embedded):
             check_zone(value.astimezone(slot.original.tzinfo), embedded)
         return replace(base, action="move", new_start=start, new_end=end)
     except Review as exc:
-        return replace(base, note=str(exc))
+        return replace(base, note=str(exc), reason_code="dst_or_time_review")
 
 
 def conflicts(changes, busy):
@@ -160,17 +163,19 @@ def conflicts(changes, busy):
         if pos and ends[pos - 1][0] > start:
             slot = busy[ends[pos - 1][1]]
             title = str(slot.event.get("SUMMARY", "(untitled)"))
-            blocked[index] = (
+            note = (
                 f"Overlaps existing event “{title}” "
                 f"({slot.start:%Y-%m-%d %H:%M:%S} – {slot.end:%Y-%m-%d %H:%M:%S})."
             )
+            blocked[index] = ("conflict_busy", note)
         if last_index is not None and start < last_end:
             for current, other in ((index, last_index), (last_index, index)):
                 proposal = changes[other]
-                blocked[current] = (
+                note = (
                     f"Overlaps proposed makeup for “{proposal.title}” "
                     f"from {proposal.rule.source}."
                 )
+                blocked[current] = ("conflict_proposal", note)
         if end > last_end:
             last_end, last_index = end, index
     return blocked
@@ -264,6 +269,7 @@ def plan(data: bytes, rules: list[Rule], zone: ZoneInfo, *, include_ics: bool = 
         except (Review, ValueError, TypeError, OverflowError, AttributeError, KeyError) as exc:
             unknown = True
             note = str(exc) if isinstance(exc, Review) else "Invalid event or timezone."
+            reason_code = "unsupported_series" if isinstance(exc, Review) else "invalid_event"
             changes.append(
                 Change(
                     "review",
@@ -275,6 +281,7 @@ def plan(data: bytes, rules: list[Rule], zone: ZoneInfo, *, include_ics: bool = 
                     None,
                     note,
                     None,
+                    reason_code,
                 )
             )
             continue
@@ -301,12 +308,18 @@ def plan(data: bytes, rules: list[Rule], zone: ZoneInfo, *, include_ics: bool = 
     blocked = conflicts(changes, busy) if any(c.action == "move" for c in changes) else {}
     for i, change in enumerate(changes):
         if change.action == "move" and (i in blocked or unknown):
+            if i in blocked:
+                reason_code, note = blocked[i]
+            else:
+                reason_code, note = (
+                    "manual_review",
+                    "Cannot verify availability due to unresolved calendar entries.",
+                )
             changes[i] = replace(
                 change,
                 action="review",
-                note=blocked.get(
-                    i, "Cannot verify availability due to unresolved calendar entries."
-                ),
+                note=note,
+                reason_code=reason_code,
             )
     for rule in rules:
         if rule.source not in matched:

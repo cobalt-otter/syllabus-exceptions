@@ -1,10 +1,60 @@
 """Self-contained print-friendly HTML. No scripts, URLs or external fonts."""
 
+import csv
+import io
+import unicodedata
 from collections import Counter
 from datetime import datetime
 from html import escape
 
 from .models import Change
+
+CSV_HEADER = [
+    "uid",
+    "source_date",
+    "action",
+    "start",
+    "end",
+    "new_start",
+    "new_end",
+    "reason",
+    "note",
+]
+
+
+def _csv_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    text = "".join(
+        char for char in text if unicodedata.category(char) not in {"Cc", "Cf"}
+    )
+    if text.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def render_changes_csv(changes: list[Change]) -> bytes:
+    """Render a UTF-8 BOM CSV with neutralized spreadsheet formulas."""
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(CSV_HEADER)
+    for item in changes:
+        rule = item.rule
+        source = rule.source.isoformat() if rule and rule.source else ""
+        makeup = rule.makeup.isoformat() if rule and rule.makeup else ""
+        start = item.start.isoformat() if item.start is not None else source
+        new_start = item.new_start.isoformat() if item.new_start is not None else makeup
+        writer.writerow([
+            _csv_cell(item.uid),
+            _csv_cell(source),
+            _csv_cell(item.action),
+            _csv_cell(start),
+            _csv_cell(item.end.isoformat() if item.end is not None else ""),
+            _csv_cell(new_start),
+            _csv_cell(item.new_end.isoformat() if item.new_end is not None else ""),
+            _csv_cell(rule.reason if rule else ""),
+            _csv_cell(item.note),
+        ])
+    return buffer.getvalue().encode("utf-8-sig")
 
 LABELS = {
     "move": "Move · 补课",
@@ -54,6 +104,44 @@ def row(item: Change) -> str:
     <div><small class="mobile">Original · 原时间</small>{old}</div>
     <div><small class="mobile">Proposed · 变更后</small>{new}</div>
     <div class="note">{note or "—"}</div></article>"""
+
+
+def render_summary(changes: list[Change]) -> str:
+    """Render an escaped Markdown table for the same transaction bundle."""
+
+    def cell(value: object) -> str:
+        text = escape(str(value), quote=True)
+        return " ".join(text.split()).replace("|", "&#124;")
+
+    lines = [
+        "# 课表例外摘要 / Class changes summary",
+        "",
+        "| Source | Makeup / action | Class | Note & reason |",
+        "| --- | --- | --- | --- |",
+    ]
+    ordered = sorted(
+        changes, key=lambda c: (str(c.rule.source) if c.rule else "", str(c.start), c.title)
+    )
+    for item in ordered:
+        rule = item.rule
+        source = rule.source.isoformat() if rule and rule.source else ""
+        makeup = (
+            rule.makeup.isoformat()
+            if rule and rule.makeup
+            else ("cancel / 停课" if item.action == "cancel" else item.action)
+        )
+        note = f"{rule.reason} {item.note}".strip() if rule else item.note
+        title = item.title or "(untitled)"
+        lines.append(
+            f"| {cell(source)} | {cell(makeup)} | {cell(title)} | {cell(note)} |"
+        )
+    if not ordered:
+        lines.append("| — | — | No changes | — |")
+    lines.extend([
+        "",
+        "Review 项仍需人工核对；本摘要不会放宽 exceptions.ics 的导出条件。",
+    ])
+    return "\n".join(lines) + "\n"
 
 
 def render(changes: list[Change], zone: str, emitted: bool) -> str:
